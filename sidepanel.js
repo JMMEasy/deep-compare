@@ -297,6 +297,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderGapPanel(gapData);
     }
 
+    // Show follow-up Q&A
+    showFollowUp(report);
+
     // Start polling for new tabs (sidepanel stays alive, unlike SW)
     startPolling();
   }
@@ -314,6 +317,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     errorState.classList.add('hidden');
     emptyState.classList.remove('hidden');
     stopPolling();
+    hideFollowUp();
   }
 
   function showError(title, message) {
