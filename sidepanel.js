@@ -67,6 +67,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     showEmpty();
   });
 
+  // Gap panel button handlers (event delegation)
+  document.getElementById('gapList').addEventListener('click', async (e) => {
+    const searchBtn = e.target.closest('.btn-search');
+    const copyBtn = e.target.closest('.btn-copy-keyword');
+
+    if (searchBtn) {
+      const query = searchBtn.dataset.query;
+      await chrome.runtime.sendMessage({ action: 'searchGoogle', query });
+    }
+
+    if (copyBtn) {
+      const query = copyBtn.dataset.query;
+      await navigator.clipboard.writeText(query);
+      showToast('搜索关键词已复制，粘贴到搜索框即可 ✅');
+    }
+  });
+
   async function loadReport() {
     const { currentReport, loading } = await chrome.storage.local.get(['currentReport', 'loading']);
     if (loading) {
@@ -81,6 +98,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadingState.classList.add('hidden');
     errorState.classList.add('hidden');
     reportContainer.classList.remove('hidden');
+    document.getElementById('gapPanel').classList.add('hidden');
+    document.getElementById('newSourceAlert').classList.add('hidden');
 
     reportTitle.textContent = report.query || '对比报告';
     reportTime.textContent = formatDate(report.createdAt);
@@ -97,6 +116,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Render markdown report
     reportContent.innerHTML = renderMarkdown(report.report || '');
+
+    // Render gap panel
+    const gapData = extractGapJson(report.report || '');
+    if (gapData) {
+      // Remove the GAP_JSON comment from displayed report (clean up)
+      const cleanReport = (report.report || '').replace(/<!--GAP_JSON\s+{[\s\S]*?}\s*-->/g, '');
+      reportContent.innerHTML = renderMarkdown(cleanReport);
+      renderGapPanel(gapData);
+      // Store parsed gap data for later use (update flow)
+      report._gapData = gapData;
+    } else {
+      document.getElementById('gapPanel').classList.add('hidden');
+    }
   }
 
   function showLoading() {
@@ -255,4 +287,68 @@ function escapeHtml(text) {
 
 function escapeAttr(text) {
   return text.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Extract gap analysis JSON from AI response
+function extractGapJson(reportText) {
+  const match = reportText.match(/<!--GAP_JSON\s+({[\s\S]*?})\s*-->/);
+  if (!match) return null;
+  try {
+    return JSON.parse(match[1]);
+  } catch (e) {
+    console.warn('Failed to parse GAP_JSON:', e);
+    return null;
+  }
+}
+
+// Render the gap analysis panel
+function renderGapPanel(gapData) {
+  if (!gapData || !gapData.dimensions) return;
+
+  const gapPanel = document.getElementById('gapPanel');
+  const gapList = document.getElementById('gapList');
+  const completenessFill = document.getElementById('completenessFill');
+  const completenessText = document.getElementById('completenessText');
+
+  // Sort: missing > contradictory > incomplete > sufficient
+  const sorted = [...gapData.dimensions].sort((a, b) => {
+    const order = { missing: 0, contradictory: 1, incomplete: 2, sufficient: 3 };
+    return (order[a.status] ?? 4) - (order[b.status] ?? 4);
+  });
+
+  // Render progress bar
+  const pct = gapData.completeness ?? 0;
+  completenessFill.style.width = pct + '%';
+  completenessText.textContent = `已覆盖 ${sorted.filter(d => d.status === 'sufficient').length}/${sorted.length} 个维度，整体完整度 ${pct}%`;
+
+  // Render dimension items
+  gapList.innerHTML = sorted.map(d => {
+    const statusConfig = {
+      missing:       { icon: '🔴', tag: '缺失', tagClass: 'missing', itemClass: 'missing' },
+      contradictory: { icon: '🟡', tag: '矛盾', tagClass: 'contradictory', itemClass: 'contradictory' },
+      incomplete:    { icon: '🟡', tag: '不全', tagClass: 'contradictory', itemClass: 'contradictory' },
+      sufficient:    { icon: '🟢', tag: '充分', tagClass: 'sufficient', itemClass: 'sufficient' }
+    };
+    const cfg = statusConfig[d.status] || statusConfig.sufficient;
+    const collapsed = d.status === 'sufficient' ? ' collapsed' : '';
+
+    return `
+      <div class="gap-item ${cfg.itemClass}">
+        <div class="gap-item-header">
+          <span class="gap-status-icon">${cfg.icon}</span>
+          <span class="gap-dimension-name">${escapeHtml(d.name)}</span>
+          <span class="gap-status-tag ${cfg.tagClass}">${cfg.tag}</span>
+        </div>
+        <div class="gap-detail">${escapeHtml(d.detail || '')}</div>
+        ${d.searchQuery ? `
+        <div class="gap-actions${collapsed}">
+          <button class="btn-search" data-query="${escapeAttr(d.searchQuery)}">🔍 帮我搜</button>
+          <button class="btn-copy-keyword" data-query="${escapeAttr(d.searchQuery)}">📋 复制关键词</button>
+        </div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  // Show the panel
+  gapPanel.classList.remove('hidden');
 }
