@@ -183,7 +183,17 @@ ${pages.map((p, i) => `- [${p.title}](${p.url})`).join('\n')}
 2. 如果有不确定的信息，要明确标注「不确定」或「信息不足」
 3. 发现矛盾时，要分析可能是因为来源偏见、时间差异还是事实错误
 4. 用中文输出，保持专业、客观的语气
-5. 对比维度要具体，不要泛泛而谈`;
+5. 对比维度要具体，不要泛泛而谈
+6. 在报告最后，附加一个 HTML 注释块，格式为 <!--GAP_JSON {"dimensions":[...],"completeness":67} -->
+   其中 dimensions 数组包含所有你分析过的对比维度，每个维度格式：
+   {
+     "name": "维度名称",
+     "status": "sufficient|incomplete|contradictory|missing",
+     "detail": "简短描述（为什么标注这个状态）",
+     "searchQuery": "如果状态不是 sufficient，给出一个建议搜索关键词（中文，10-20字）。如果 sufficient，省略此字段"
+   }
+   completeness 是一个 0-100 的整数，表示整体信息完整度百分比。
+   JSON 必须严格合法，不要包含换行（放在一行）。`;
 }
 
 // Call DeepSeek API
