@@ -56,6 +56,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .catch(err => sendResponse({ success: false, error: err.message }));
     return true;
   }
+
+  if (request.action === 'followUp') {
+    handleFollowUp(request.question, request.conversation, request.reportText)
+      .then(sendResponse)
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
 });
 
 // Get all tabs that can be compared (http/https only)
@@ -253,6 +260,33 @@ ${newSourcesText}
   return { success: true, reportId: updatedReportData.id };
 }
 
+// Handle follow-up questions with full report context
+async function handleFollowUp(question, conversation, reportText) {
+  const { apiKey } = await chrome.storage.local.get(['apiKey']);
+  if (!apiKey) throw new Error('请先配置 API Key');
+
+  // Build conversation history text
+  var historyText = '';
+  if (conversation && conversation.length > 0) {
+    historyText = conversation.map(function(m) {
+      return (m.role === 'user' ? '用户: ' : '助手: ') + m.content;
+    }).join('\n\n');
+  }
+
+  var prompt = '你是一个研究助理。用户在追问一份对比报告的细节。\n' +
+    '你有报告的完整上下文。请基于报告内容回答问题。\n\n' +
+    '规则：\n' +
+    '1. 优先引用报告中的具体信息\n' +
+    '2. 如果报告中信息不足，诚实说明，并建议用户搜索什么关键词\n' +
+    '3. 回答简洁，2-4 段为宜，不要重复整份报告\n' +
+    '4. 如果用户的问题与报告无关，礼貌引导回对比主题\n\n' +
+    (historyText ? '对话历史：\n' + historyText + '\n\n' : '') +
+    '原始报告：\n' + reportText + '\n\n' +
+    '当前问题：' + question;
+
+  return await callDeepSeek(prompt, apiKey);
+}
+
 // Build the comparison prompt for DeepSeek
 function buildComparisonPrompt(pages, customQuery) {
   const pagesText = pages.map((page, i) => `
@@ -317,7 +351,10 @@ ${pages.map((p, i) => `- [${p.title}](${p.url})`).join('\n')}
      "searchQuery": "如果状态不是 sufficient，给出一个建议搜索关键词（中文，10-20字）。如果 sufficient，省略此字段"
    }
    completeness 是一个 0-100 的整数，表示整体信息完整度百分比。
-   JSON 必须严格合法，不要包含换行（放在一行）。`;
+   JSON 必须严格合法，不要包含换行（放在一行）。
+7. 在 GAP_JSON 中额外包含 "followUpQuestions" 字段：
+   一个包含 3 个字符串的数组，每个字符串是一个建议追问（中文，不超过 20 字）。
+   这些追问应基于报告中信息最不足或最值得深挖的维度。`;
 }
 
 // Call DeepSeek API
