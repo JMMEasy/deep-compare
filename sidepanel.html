@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Deep Compare - 对比报告</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <!-- Empty State -->
+  <div id="emptyState" class="empty-state">
+    <div class="empty-icon">⚖️</div>
+    <h2>Deep Compare</h2>
+    <p>点击浏览器右上角的插件图标<br>选中你想对比的标签页<br>一键生成深度对比报告</p>
+    <div class="empty-steps">
+      <div class="step">
+        <span class="step-num">1</span>
+        <span>打开几个同类页面</span>
+      </div>
+      <div class="step">
+        <span class="step-num">2</span>
+        <span>点击插件选择标签页</span>
+      </div>
+      <div class="step">
+        <span class="step-num">3</span>
+        <span>AI 自动生成对比报告</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading State -->
+  <div id="loadingState" class="loading-state hidden">
+    <div class="spinner"></div>
+    <p class="loading-text">正在生成对比报告...</p>
+    <p class="loading-sub">提取页面内容 → AI 分析对比 → 生成报告</p>
+  </div>
+
+  <!-- Report -->
+  <div id="reportContainer" class="report-container hidden">
+    <header class="report-header">
+      <div class="report-meta">
+        <h1 id="reportTitle" class="report-title"></h1>
+        <time id="reportTime" class="report-time"></time>
+      </div>
+      <div class="report-actions">
+        <button id="copyBtn" class="btn-action" title="复制报告">📋</button>
+        <button id="shareBtn" class="btn-action" title="复制分享链接">🔗</button>
+      </div>
+    </header>
+
+    <!-- Sources bar -->
+    <div id="sourcesBar" class="sources-bar"></div>
+
+    <!-- Report content -->
+    <div id="reportContent" class="report-content"></div>
+  </div>
+
+  <!-- Error State -->
+  <div id="errorState" class="error-state hidden">
+    <div class="error-icon">⚠️</div>
+    <h3 id="errorTitle">生成报告失败</h3>
+    <p id="errorMessage"></p>
+    <button id="retryBtn" class="btn-primary">重试</button>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

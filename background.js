@@ -1,0 +1,221 @@
+// Background service worker
+// Handles: tab listing, content extraction orchestration, DeepSeek API calls, side panel management
+
+const DEEPSEEK_API_URL = 'https://api.deepseek.com/v1/chat/completions';
+
+// Listen for messages from popup
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === 'getTabs') {
+    getComparableTabs().then(sendResponse);
+    return true;
+  }
+
+  if (request.action === 'compare') {
+    runComparison(request.tabIds, request.customQuery)
+      .then(sendResponse)
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
+
+  if (request.action === 'setApiKey') {
+    chrome.storage.local.set({ apiKey: request.apiKey }).then(() => {
+      sendResponse({ success: true });
+    });
+    return true;
+  }
+
+  if (request.action === 'getApiKey') {
+    chrome.storage.local.get(['apiKey']).then(result => {
+      sendResponse({ apiKey: result.apiKey || '' });
+    });
+    return true;
+  }
+});
+
+// Get all tabs that can be compared (http/https only)
+async function getComparableTabs() {
+  const tabs = await chrome.tabs.query({ currentWindow: true });
+  return tabs
+    .filter(tab => tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://')))
+    .map(tab => ({
+      id: tab.id,
+      title: tab.title,
+      url: tab.url,
+      favIconUrl: tab.favIconUrl
+    }));
+}
+
+// Extract content from a single tab — injects content script if needed
+async function extractFromTab(tabId) {
+  // Try sending message to already-injected content script
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, { action: 'extractContent' });
+    if (response && response.success) return response;
+    throw new Error('Content script returned error');
+  } catch (err) {
+    // Content script not loaded — inject it programmatically
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js']
+    });
+    // Small delay to let the script initialize
+    await new Promise(r => setTimeout(r, 100));
+    // Retry
+    const response = await chrome.tabs.sendMessage(tabId, { action: 'extractContent' });
+    return response;
+  }
+}
+
+// Main comparison flow
+async function runComparison(tabIds, customQuery) {
+  // Step 1: Extract content from all selected tabs
+  const extractionResults = await Promise.all(
+    tabIds.map(async (tabId) => {
+      try {
+        return await extractFromTab(tabId);
+      } catch (err) {
+        return { success: false, error: `无法读取标签页: ${err.message}`, tabId };
+      }
+    })
+  );
+
+  const validResults = extractionResults.filter(r => r && r.success);
+
+  if (validResults.length < 2) {
+    const errors = extractionResults
+      .filter(r => r && !r.success)
+      .map(r => `Tab ${r.tabId}: ${r.error}`)
+      .join('; ');
+    throw new Error(
+      `需要至少 2 个有效页面进行对比，当前只成功提取了 ${validResults.length} 个。` +
+      `${errors ? ' 错误: ' + errors : '请确保选中了正常的网页（非 chrome:// 或空白页）。'}`
+    );
+  }
+
+  // Step 2: Get API key from storage
+  const { apiKey } = await chrome.storage.local.get(['apiKey']);
+  if (!apiKey) {
+    throw new Error('请先在插件设置中配置 DeepSeek API Key。');
+  }
+
+  // Step 3: Build the AI prompt
+  const prompt = buildComparisonPrompt(validResults.map(r => r.data), customQuery);
+
+  // Step 4: Call DeepSeek API
+  const report = await callDeepSeek(prompt, apiKey);
+
+  // Step 5: Store the report
+  const reportData = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    query: customQuery || validResults.map(r => r.data.title).join(' vs '),
+    sources: validResults.map(r => ({
+      title: r.data.title,
+      url: r.data.url
+    })),
+    report,
+    createdAt: new Date().toISOString()
+  };
+
+  await chrome.storage.local.set({ currentReport: reportData });
+
+  // Step 6: Save to history
+  const { history } = await chrome.storage.local.get(['history']);
+  const updatedHistory = [reportData, ...(history || [])].slice(0, 50);
+  await chrome.storage.local.set({ history: updatedHistory });
+
+  // Step 7: Clear loading flag (side panel already open from popup)
+  await chrome.storage.local.set({ loading: false });
+
+  return { success: true, reportId: reportData.id };
+}
+
+// Build the comparison prompt for DeepSeek
+function buildComparisonPrompt(pages, customQuery) {
+  const pagesText = pages.map((page, i) => `
+=== 来源 ${i + 1} ===
+标题: ${page.title}
+URL: ${page.url}
+描述: ${page.metaDescription || '无'}
+${page.keyData?.prices?.length ? `价格信息: ${page.keyData.prices.join(', ')}` : ''}
+${page.keyData?.ratings?.length ? `评分信息: ${page.keyData.ratings.join(', ')}` : ''}
+${page.keyData?.specs?.length ? `规格参数: ${page.keyData.specs.join('; ')}` : ''}
+
+主要内容:
+${page.content}
+`).join('\n');
+
+  const queryLine = customQuery
+    ? `\n用户的具体对比需求: ${customQuery}\n`
+    : '';
+
+  return `你是一个专业的对比分析助手。用户打开了几个网页，需要你对这些页面的内容进行深度对比分析。
+
+${pagesText}
+---
+${queryLine}
+请生成一份结构化的对比报告。报告格式如下（用 Markdown）：
+
+## 对比总览
+[一段话概述对比的背景和核心发现]
+
+## 关键维度对比
+| 对比维度 | ${pages.map(p => p.title.substring(0, 30)).join(' | ')} |
+|----------|${pages.map(() => '------').join('|')}|
+[每个维度一行，至少包含 5-8 个维度]
+
+## 各自优势
+${pages.map((p, i) => `### ${p.title.substring(0, 50)}\n[列出 3-5 个核心优势]`).join('\n\n')}
+
+## 各自劣势 / 风险
+${pages.map((p, i) => `### ${p.title.substring(0, 50)}\n[列出 2-4 个需要注意的问题或风险]`).join('\n\n')}
+
+## 关键矛盾点
+[标注不同来源之间存在矛盾的说法。如果 A 说好 B 说不好，列出具体矛盾并分析可能原因。如果没有明显矛盾，说明「各来源在核心事实基本一致」]
+
+## 综合建议
+[给出针对不同场景/需求的建议。比如「如果你更看重 X，选择 A；如果你更看重 Y，选择 B」]
+
+## 信息来源
+${pages.map((p, i) => `- [${p.title}](${p.url})`).join('\n')}
+
+要求：
+1. 对比要基于提供的页面内容，不要凭空编造
+2. 如果有不确定的信息，要明确标注「不确定」或「信息不足」
+3. 发现矛盾时，要分析可能是因为来源偏见、时间差异还是事实错误
+4. 用中文输出，保持专业、客观的语气
+5. 对比维度要具体，不要泛泛而谈`;
+}
+
+// Call DeepSeek API
+async function callDeepSeek(prompt, apiKey) {
+  const response = await fetch(DEEPSEEK_API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: 'deepseek-chat',
+      messages: [
+        {
+          role: 'system',
+          content: '你是一个专业的研究对比助手，擅长从多个信息源中提取关键信息并进行公正、深度的对比分析。你输出的报告结构清晰、逻辑严谨、引用准确。'
+        },
+        {
+          role: 'user',
+          content: prompt
+        }
+      ],
+      temperature: 0.3,
+      max_tokens: 4096
+    })
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(`DeepSeek API 错误 (${response.status}): ${errorBody}`);
+  }
+
+  const data = await response.json();
+  return data.choices[0].message.content;
+}

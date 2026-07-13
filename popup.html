@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Deep Compare</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <h1 class="logo">
+        <span class="logo-icon">⚖️</span>
+        Deep Compare
+      </h1>
+      <p class="subtitle">选中标签页，一键深度对比</p>
+    </header>
+
+    <!-- API Key Status -->
+    <div id="apiKeyStatus" class="api-status">
+      <span class="status-dot"></span>
+      <span class="status-text">未配置 API Key</span>
+      <button id="settingsBtn" class="btn-icon" title="设置">⚙️</button>
+    </div>
+
+    <!-- Settings Panel (hidden by default) -->
+    <div id="settingsPanel" class="settings-panel hidden">
+      <label for="apiKeyInput">DeepSeek API Key</label>
+      <div class="input-row">
+        <input type="password" id="apiKeyInput" placeholder="sk-xxxxxxxxxxxxxxxx">
+        <button id="saveKeyBtn" class="btn-primary btn-sm">保存</button>
+      </div>
+      <p class="hint">
+        <a href="https://platform.deepseek.com/api_keys" target="_blank">获取 DeepSeek API Key →</a>
+        &nbsp;|&nbsp; 密钥仅保存在本地浏览器
+      </p>
+    </div>
+
+    <!-- Tab List -->
+    <div class="section">
+      <div class="section-header">
+        <h2>📑 当前标签页</h2>
+        <button id="refreshBtn" class="btn-text">刷新</button>
+      </div>
+      <div id="tabList" class="tab-list">
+        <div class="loading">加载中...</div>
+      </div>
+    </div>
+
+    <!-- Custom Query -->
+    <div class="section">
+      <label for="customQuery" class="query-label">💬 对比重点（可选）</label>
+      <input type="text" id="customQuery" class="query-input"
+             placeholder="例如：主要对比性能和价格">
+    </div>
+
+    <!-- Compare Button -->
+    <button id="compareBtn" class="btn-primary btn-full" disabled>
+      🚀 开始对比（至少选 2 个页面）
+    </button>
+
+    <!-- Status message -->
+    <div id="statusMsg" class="status-msg hidden"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
