@@ -15,6 +15,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const copyBtn = document.getElementById('copyBtn');
   const shareBtn = document.getElementById('shareBtn');
   const retryBtn = document.getElementById('retryBtn');
+  const updateReportBtn = document.getElementById('updateReportBtn');
+  const dismissAlertBtn = document.getElementById('dismissAlertBtn');
 
   // Load current report on open
   await loadReport();
@@ -37,6 +39,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         showReport(report);
       } else if (!changes.loading?.newValue) {
         showEmpty();
+      }
+    }
+
+    // Check new source alert
+    if (changes.newSourceAlert) {
+      const alert = changes.newSourceAlert.newValue;
+      if (alert) {
+        showNewSourceAlert(alert);
+      } else {
+        hideNewSourceAlert();
       }
     }
   });
@@ -67,6 +79,40 @@ document.addEventListener('DOMContentLoaded', async () => {
     showEmpty();
   });
 
+  // Update report button
+  updateReportBtn.addEventListener('click', async () => {
+    const alert = document.getElementById('newSourceAlert');
+    const tabId = parseInt(alert.dataset.tabId);
+    if (!tabId) return;
+
+    updateReportBtn.textContent = '⏳ 更新中...';
+    updateReportBtn.classList.add('loading');
+    updateReportBtn.disabled = true;
+
+    try {
+      const result = await chrome.runtime.sendMessage({
+        action: 'updateReport',
+        newTabIds: [tabId]
+      });
+      if (!result.success) {
+        showToast('更新失败: ' + (result.error || '未知错误'));
+      }
+    } catch (err) {
+      showToast('更新失败: ' + err.message);
+    } finally {
+      updateReportBtn.textContent = '✅ 更新报告';
+      updateReportBtn.classList.remove('loading');
+      updateReportBtn.disabled = false;
+      hideNewSourceAlert();
+    }
+  });
+
+  // Dismiss alert button
+  dismissAlertBtn.addEventListener('click', async () => {
+    hideNewSourceAlert();
+    await chrome.storage.local.set({ newSourceAlert: null });
+  });
+
   // Gap panel button handlers (event delegation)
   document.getElementById('gapList').addEventListener('click', async (e) => {
     const searchBtn = e.target.closest('.btn-search');
@@ -84,12 +130,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  function showNewSourceAlert(alertData) {
+    const alert = document.getElementById('newSourceAlert');
+    const titleEl = document.getElementById('newSourceTitle');
+    titleEl.textContent = alertData.title || alertData.url || '未知页面';
+    alert.classList.remove('hidden');
+    // Store the tab ID for update
+    alert.dataset.tabId = alertData.tabId;
+    alert.dataset.url = alertData.url;
+  }
+
+  function hideNewSourceAlert() {
+    document.getElementById('newSourceAlert').classList.add('hidden');
+  }
+
   async function loadReport() {
-    const { currentReport, loading } = await chrome.storage.local.get(['currentReport', 'loading']);
+    const { currentReport, loading, newSourceAlert } =
+      await chrome.storage.local.get(['currentReport', 'loading', 'newSourceAlert']);
     if (loading) {
       showLoading();
     } else if (currentReport) {
       showReport(currentReport);
+      if (newSourceAlert) {
+        showNewSourceAlert(newSourceAlert);
+      }
     }
   }
 
