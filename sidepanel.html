@@ -53,6 +53,29 @@
 
     <!-- Report content -->
     <div id="reportContent" class="report-content"></div>
+
+    <!-- New Source Alert -->
+    <div id="newSourceAlert" class="new-source-alert hidden">
+      <div class="alert-icon">🆕</div>
+      <div class="alert-body">
+        <div class="alert-title">检测到新的可能来源</div>
+        <div id="newSourceTitle" class="alert-source-title"></div>
+      </div>
+      <button id="updateReportBtn" class="btn-update">✅ 更新报告</button>
+      <button id="dismissAlertBtn" class="btn-dismiss">忽略</button>
+    </div>
+
+    <!-- Gap Analysis Panel -->
+    <div id="gapPanel" class="gap-panel hidden">
+      <div class="gap-header">
+        <h3>🔍 信息完整性检查</h3>
+        <div class="completeness-bar">
+          <div class="completeness-fill" id="completenessFill"></div>
+        </div>
+        <span id="completenessText" class="completeness-text"></span>
+      </div>
+      <div id="gapList" class="gap-list"></div>
+    </div>
   </div>
 
   <!-- Error State -->
