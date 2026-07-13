@@ -3,8 +3,16 @@
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/v1/chat/completions';
 
-let lastReportTime = 0;
 let trackedTabIds = new Set();
+
+// Restore tracking state from storage (survives SW termination)
+async function getLastReportTime() {
+  const { lastReportTime } = await chrome.storage.local.get(['lastReportTime']);
+  return lastReportTime || 0;
+}
+async function setLastReportTime(ts) {
+  await chrome.storage.local.set({ lastReportTime: ts });
+}
 
 // Listen for messages from popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -145,7 +153,7 @@ async function runComparison(tabIds, customQuery) {
   await chrome.storage.local.set({ loading: false });
 
   // Start tracking new tabs for this report
-  lastReportTime = Date.now();
+  await setLastReportTime(Date.now());
   trackedTabIds.clear();
   await chrome.storage.local.set({ trackedTabs: [] });
 
@@ -240,7 +248,7 @@ ${newSourcesText}
 
   // Reset tracking
   trackedTabIds.clear();
-  lastReportTime = Date.now();
+  await setLastReportTime(Date.now());
 
   return { success: true, reportId: updatedReportData.id };
 }
@@ -348,7 +356,7 @@ async function callDeepSeek(prompt, apiKey) {
 
 // Tab tracking — detect new pages opened after a report is generated
 chrome.tabs.onCreated.addListener(async (tab) => {
-  if (!lastReportTime || !tab.url) return;
+  if (!(await getLastReportTime()) || !tab.url) return;
   if (!tab.url.startsWith('http://') && !tab.url.startsWith('https://')) return;
   if (tab.url.includes('google.com/search')) return;
 
@@ -358,7 +366,7 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (!lastReportTime || !tab.url) return;
+  if (!(await getLastReportTime()) || !tab.url) return;
   if (!tab.url.startsWith('http://') && !tab.url.startsWith('https://')) return;
   if (changeInfo.status !== 'complete') return;
   if (tab.url.includes('google.com/search')) return;
@@ -388,22 +396,13 @@ async function notifySidepanel(tab) {
   const { currentReport } = await chrome.storage.local.get(['currentReport']);
   if (!currentReport) return;
 
-  const reportQuery = currentReport.query || '';
-  const keywords = reportQuery.split(/\s+(?:vs|和|对比|compare|versus)\s+/i)
-    .filter(k => k.length > 0);
-  const tabTitle = (tab.title || '').toLowerCase();
-  const isRelated = keywords.length === 0 || keywords.some(k =>
-    tabTitle.includes(k.toLowerCase().substring(0, 4))
-  );
-
-  if (isRelated) {
-    await chrome.storage.local.set({
-      newSourceAlert: {
-        tabId: tab.id,
-        title: tab.title,
-        url: tab.url,
-        timestamp: Date.now()
-      }
-    });
-  }
+  // Notify for any new tab — let the user decide if it's relevant
+  await chrome.storage.local.set({
+    newSourceAlert: {
+      tabId: tab.id,
+      title: tab.title,
+      url: tab.url,
+      timestamp: Date.now()
+    }
+  });
 }
