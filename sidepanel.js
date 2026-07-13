@@ -18,6 +18,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const updateReportBtn = document.getElementById('updateReportBtn');
   const dismissAlertBtn = document.getElementById('dismissAlertBtn');
 
+  let knownTabIds = new Set();
+  let pollTimer = null;
+
   // Load current report on open
   await loadReport();
 
@@ -25,30 +28,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   chrome.storage.onChanged.addListener((changes, namespace) => {
     if (namespace !== 'local') return;
 
-    // Check loading state change
-    if (changes.loading) {
-      if (changes.loading.newValue) {
-        showLoading();
-      }
+    if (changes.loading && changes.loading.newValue) {
+      showLoading();
     }
 
-    // Check report change
     if (changes.currentReport) {
       const report = changes.currentReport.newValue;
       if (report) {
         showReport(report);
-      } else if (!changes.loading?.newValue) {
+      } else if (!changes.loading || !changes.loading.newValue) {
         showEmpty();
-      }
-    }
-
-    // Check new source alert
-    if (changes.newSourceAlert) {
-      const alert = changes.newSourceAlert.newValue;
-      if (alert) {
-        showNewSourceAlert(alert);
-      } else {
-        hideNewSourceAlert();
       }
     }
   });
@@ -57,20 +46,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   copyBtn.addEventListener('click', async () => {
     const { currentReport } = await chrome.storage.local.get(['currentReport']);
     if (currentReport) {
-      const text = formatReportAsText(currentReport);
-      await navigator.clipboard.writeText(text);
-      showToast('已复制到剪贴板 ✅');
+      await navigator.clipboard.writeText(formatReportAsText(currentReport));
+      showToast('已复制到剪贴板');
     }
   });
 
-  // Share button - generate a shareable link
+  // Share button
   shareBtn.addEventListener('click', async () => {
     const { currentReport } = await chrome.storage.local.get(['currentReport']);
     if (currentReport) {
-      // For MVP, copy the report as a shareable text
-      const text = formatReportAsText(currentReport);
-      await navigator.clipboard.writeText(text);
-      showToast('报告文本已复制，可粘贴分享 ✅');
+      await navigator.clipboard.writeText(formatReportAsText(currentReport));
+      showToast('报告文本已复制，可粘贴分享');
     }
   });
 
@@ -81,19 +67,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Update report button
   updateReportBtn.addEventListener('click', async () => {
-    const alert = document.getElementById('newSourceAlert');
-    const tabId = parseInt(alert.dataset.tabId);
+    const alertEl = document.getElementById('newSourceAlert');
+    const tabId = parseInt(alertEl.dataset.tabId);
     if (!tabId) return;
 
-    updateReportBtn.textContent = '⏳ 更新中...';
+    updateReportBtn.textContent = '...';
     updateReportBtn.classList.add('loading');
     updateReportBtn.disabled = true;
 
     try {
-      const result = await chrome.runtime.sendMessage({
-        action: 'updateReport',
-        newTabIds: [tabId]
-      });
+      const result = await chrome.runtime.sendMessage({ action: 'updateReport', newTabIds: [tabId] });
       if (!result.success) {
         showToast('更新失败: ' + (result.error || '未知错误'));
       }
@@ -104,6 +87,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateReportBtn.classList.remove('loading');
       updateReportBtn.disabled = false;
       hideNewSourceAlert();
+      stopPolling();
     }
   });
 
@@ -122,22 +106,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       const query = searchBtn.dataset.query;
       await chrome.runtime.sendMessage({ action: 'searchGoogle', query });
     }
-
     if (copyBtn) {
       const query = copyBtn.dataset.query;
       await navigator.clipboard.writeText(query);
-      showToast('搜索关键词已复制，粘贴到搜索框即可 ✅');
+      showToast('Search keywords copied');
     }
   });
 
+  // --- State functions ---
+
   function showNewSourceAlert(alertData) {
-    const alert = document.getElementById('newSourceAlert');
-    const titleEl = document.getElementById('newSourceTitle');
-    titleEl.textContent = alertData.title || alertData.url || '未知页面';
-    alert.classList.remove('hidden');
-    // Store the tab ID for update
-    alert.dataset.tabId = alertData.tabId;
-    alert.dataset.url = alertData.url;
+    const alertEl = document.getElementById('newSourceAlert');
+    document.getElementById('newSourceTitle').textContent = alertData.title || alertData.url || 'Unknown page';
+    alertEl.classList.remove('hidden');
+    alertEl.dataset.tabId = alertData.tabId;
+    alertEl.dataset.url = alertData.url;
   }
 
   function hideNewSourceAlert() {
@@ -145,15 +128,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function loadReport() {
-    const { currentReport, loading, newSourceAlert } =
-      await chrome.storage.local.get(['currentReport', 'loading', 'newSourceAlert']);
-    if (loading) {
+    const data = await chrome.storage.local.get(['currentReport', 'loading']);
+    if (data.loading) {
       showLoading();
-    } else if (currentReport) {
-      showReport(currentReport);
-      if (newSourceAlert) {
-        showNewSourceAlert(newSourceAlert);
-      }
+    } else if (data.currentReport) {
+      showReport(data.currentReport);
     }
   }
 
@@ -165,34 +144,33 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('gapPanel').classList.add('hidden');
     document.getElementById('newSourceAlert').classList.add('hidden');
 
-    reportTitle.textContent = report.query || '对比报告';
-    reportTime.textContent = formatDate(report.createdAt);
+    reportTitle.textContent = report.query || 'Comparison Report';
+    reportTime.textContent = formatDate(report.updatedAt || report.createdAt);
 
-    // Render sources
+    // Render sources with NEW badge
     if (report.sources && report.sources.length > 0) {
-      sourcesBar.innerHTML = report.sources.map((s, i) => `
-        <a href="${escapeAttr(s.url)}" target="_blank" class="source-chip" title="${escapeHtml(s.title)}">
-          <span class="source-num">${i + 1}</span>
-          ${escapeHtml(s.title.substring(0, 40))}${s.title.length > 40 ? '...' : ''}
-        </a>
-      `).join('');
+      sourcesBar.innerHTML = report.sources.map(function(s, i) {
+        var badge = s.isNew
+          ? ' <span style="font-size:10px;background:#22c55e;color:#000;padding:1px 4px;border-radius:4px">NEW</span>'
+          : '';
+        return '<a href="' + escapeAttr(s.url) + '" target="_blank" class="source-chip" title="' + escapeHtml(s.title) + '">'
+          + '<span class="source-num">' + (i + 1) + '</span>'
+          + escapeHtml(s.title.substring(0, 40)) + (s.title.length > 40 ? '...' : '') + badge
+          + '</a>';
+      }).join('');
     }
 
-    // Render markdown report
-    reportContent.innerHTML = renderMarkdown(report.report || '');
+    // Strip GAP_JSON from display, render markdown
+    var gapData = extractGapJson(report.report || '');
+    var cleanReport = (report.report || '').replace(/<!--GAP_JSON\s+{[\s\S]*?}\s*-->/g, '');
+    reportContent.innerHTML = renderMarkdown(cleanReport);
 
-    // Render gap panel
-    const gapData = extractGapJson(report.report || '');
     if (gapData) {
-      // Remove the GAP_JSON comment from displayed report (clean up)
-      const cleanReport = (report.report || '').replace(/<!--GAP_JSON\s+{[\s\S]*?}\s*-->/g, '');
-      reportContent.innerHTML = renderMarkdown(cleanReport);
       renderGapPanel(gapData);
-      // Store parsed gap data for later use (update flow)
-      report._gapData = gapData;
-    } else {
-      document.getElementById('gapPanel').classList.add('hidden');
     }
+
+    // Start polling for new tabs (sidepanel stays alive, unlike SW)
+    startPolling();
   }
 
   function showLoading() {
@@ -207,6 +185,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     reportContainer.classList.add('hidden');
     errorState.classList.add('hidden');
     emptyState.classList.remove('hidden');
+    stopPolling();
   }
 
   function showError(title, message) {
@@ -214,12 +193,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadingState.classList.add('hidden');
     reportContainer.classList.add('hidden');
     errorState.classList.remove('hidden');
-    errorTitle.textContent = title || '生成报告失败';
-    errorMessage.textContent = message || '请重试';
+    errorTitle.textContent = title || 'Error';
+    errorMessage.textContent = message || 'Please retry';
   }
 
   function showToast(message) {
-    let toast = document.querySelector('.toast');
+    var toast = document.querySelector('.toast');
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'toast';
@@ -227,22 +206,62 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     toast.textContent = message;
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 2500);
+    setTimeout(function() { toast.classList.remove('show'); }, 2500);
+  }
+
+  // --- Polling-based new tab detection ---
+
+  async function startPolling() {
+    stopPolling();
+    // Record currently open tabs as "known"
+    var tabs = await chrome.tabs.query({});
+    knownTabIds = new Set(tabs.map(function(t) { return t.id; }));
+    // Poll every 2 seconds for new http/https tabs
+    pollTimer = setInterval(checkForNewTabs, 2000);
+  }
+
+  function stopPolling() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    knownTabIds.clear();
+  }
+
+  async function checkForNewTabs() {
+    try {
+      var tabs = await chrome.tabs.query({});
+      for (var i = 0; i < tabs.length; i++) {
+        var tab = tabs[i];
+        if (knownTabIds.has(tab.id)) continue;
+        if (!tab.url || (!tab.url.startsWith('http://') && !tab.url.startsWith('https://'))) continue;
+        if (tab.url.includes('google.com/search')) continue;
+
+        // New http/https tab found!
+        knownTabIds.add(tab.id);
+        showNewSourceAlert({
+          tabId: tab.id,
+          title: tab.title,
+          url: tab.url,
+          timestamp: Date.now()
+        });
+        return; // Only alert for the first new tab
+      }
+    } catch (e) {
+      // Ignore polling errors
+    }
   }
 });
+
+// --- Global helper functions ---
 
 // Simple markdown to HTML renderer
 function renderMarkdown(md) {
   if (!md) return '';
 
-  let html = md;
-
-  // Escape HTML first (except what we generate)
+  var html = md;
   html = html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  // Code blocks (must be before other rules)
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (match, lang, code) => {
-    return `<pre><code>${code}</code></pre>`;
+  // Code blocks
+  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, function(match, lang, code) {
+    return '<pre><code>' + code + '</code></pre>';
   });
 
   // Inline code
@@ -254,13 +273,10 @@ function renderMarkdown(md) {
   // Italic
   html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
 
-  // Images
-  html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" style="max-width:100%">');
-
   // Links
   html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>');
 
-  // Headers (must be after bold/italic)
+  // Headers
   html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
   html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
   html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
@@ -272,22 +288,20 @@ function renderMarkdown(md) {
   // Blockquotes
   html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
 
-  // Tables (simplified: convert markdown tables to HTML)
-  html = html.replace(/(\|[^\n]+\|\n\|[-| :]+\|\n((?:\|[^\n]+\|\n?)*))/g, (match) => {
-    const lines = match.trim().split('\n');
+  // Tables
+  html = html.replace(/(\|[^\n]+\|\n\|[-| :]+\|\n((?:\|[^\n]+\|\n?)*))/g, function(match) {
+    var lines = match.trim().split('\n');
     if (lines.length < 2) return match;
-
-    const headers = lines[0].split('|').filter(c => c.trim());
-    const rows = lines.slice(2).map(line =>
-      line.split('|').filter(c => c.trim())
-    );
-
-    let tableHtml = '<table><thead><tr>';
-    headers.forEach(h => { tableHtml += `<th>${h.trim()}</th>`; });
+    var headers = lines[0].split('|').filter(function(c) { return c.trim(); });
+    var rows = lines.slice(2).map(function(line) {
+      return line.split('|').filter(function(c) { return c.trim(); });
+    });
+    var tableHtml = '<table><thead><tr>';
+    headers.forEach(function(h) { tableHtml += '<th>' + h.trim() + '</th>'; });
     tableHtml += '</tr></thead><tbody>';
-    rows.forEach(row => {
+    rows.forEach(function(row) {
       tableHtml += '<tr>';
-      row.forEach(cell => { tableHtml += `<td>${cell.trim()}</td>`; });
+      row.forEach(function(cell) { tableHtml += '<td>' + cell.trim() + '</td>'; });
       tableHtml += '</tr>';
     });
     tableHtml += '</tbody></table>';
@@ -301,10 +315,9 @@ function renderMarkdown(md) {
   // Ordered lists
   html = html.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
 
-  // Paragraphs - wrap remaining text in <p> tags
-  // Split by double newline and wrap non-tag content
-  const blocks = html.split(/\n\n+/);
-  html = blocks.map(block => {
+  // Paragraphs
+  var blocks = html.split(/\n\n+/);
+  html = blocks.map(function(block) {
     block = block.trim();
     if (!block) return '';
     if (block.startsWith('<h') || block.startsWith('<table') ||
@@ -313,30 +326,29 @@ function renderMarkdown(md) {
         block.startsWith('<hr')) {
       return block;
     }
-    return `<p>${block.replace(/\n/g, '<br>')}</p>`;
+    return '<p>' + block.replace(/\n/g, '<br>') + '</p>';
   }).join('\n');
 
   return html;
 }
 
 function formatReportAsText(report) {
-  let text = `# ${report.query || '对比报告'}\n`;
-  text += `生成时间: ${formatDate(report.createdAt)}\n\n`;
-  text += `信息来源:\n`;
+  var text = '# ' + (report.query || 'Comparison Report') + '\n';
+  text += 'Generated: ' + formatDate(report.createdAt) + '\n\n';
+  text += 'Sources:\n';
   if (report.sources) {
-    report.sources.forEach((s, i) => {
-      text += `  ${i + 1}. ${s.title} - ${s.url}\n`;
+    report.sources.forEach(function(s, i) {
+      text += '  ' + (i + 1) + '. ' + s.title + ' - ' + s.url + '\n';
     });
   }
-  text += `\n---\n\n`;
-  // Strip markdown for plain text (keep it readable)
+  text += '\n---\n\n';
   text += report.report || '';
   return text;
 }
 
 function formatDate(isoString) {
   if (!isoString) return '';
-  const d = new Date(isoString);
+  var d = new Date(isoString);
   return d.toLocaleString('zh-CN', {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit'
@@ -344,7 +356,7 @@ function formatDate(isoString) {
 }
 
 function escapeHtml(text) {
-  const div = document.createElement('div');
+  var div = document.createElement('div');
   div.textContent = text;
   return div.innerHTML;
 }
@@ -355,7 +367,7 @@ function escapeAttr(text) {
 
 // Extract gap analysis JSON from AI response
 function extractGapJson(reportText) {
-  const match = reportText.match(/<!--GAP_JSON\s+({[\s\S]*?})\s*-->/);
+  var match = reportText.match(/<!--GAP_JSON\s+({[\s\S]*?})\s*-->/);
   if (!match) return null;
   try {
     return JSON.parse(match[1]);
@@ -369,50 +381,46 @@ function extractGapJson(reportText) {
 function renderGapPanel(gapData) {
   if (!gapData || !gapData.dimensions) return;
 
-  const gapPanel = document.getElementById('gapPanel');
-  const gapList = document.getElementById('gapList');
-  const completenessFill = document.getElementById('completenessFill');
-  const completenessText = document.getElementById('completenessText');
+  var gapPanel = document.getElementById('gapPanel');
+  var gapList = document.getElementById('gapList');
+  var completenessFill = document.getElementById('completenessFill');
+  var completenessText = document.getElementById('completenessText');
 
-  // Sort: missing > contradictory > incomplete > sufficient
-  const sorted = [...gapData.dimensions].sort((a, b) => {
-    const order = { missing: 0, contradictory: 1, incomplete: 2, sufficient: 3 };
-    return (order[a.status] ?? 4) - (order[b.status] ?? 4);
+  var sorted = gapData.dimensions.slice().sort(function(a, b) {
+    var order = { missing: 0, contradictory: 1, incomplete: 2, sufficient: 3 };
+    return (order[a.status] || 4) - (order[b.status] || 4);
   });
 
-  // Render progress bar
-  const pct = gapData.completeness ?? 0;
+  var pct = gapData.completeness || 0;
   completenessFill.style.width = pct + '%';
-  completenessText.textContent = `已覆盖 ${sorted.filter(d => d.status === 'sufficient').length}/${sorted.length} 个维度，整体完整度 ${pct}%`;
+  var sufficientCount = sorted.filter(function(d) { return d.status === 'sufficient'; }).length;
+  completenessText.textContent = '已覆盖 ' + sufficientCount + '/' + sorted.length + ' 个维度，整体完整度 ' + pct + '%';
 
-  // Render dimension items
-  gapList.innerHTML = sorted.map(d => {
-    const statusConfig = {
+  gapList.innerHTML = sorted.map(function(d) {
+    var statusConfig = {
       missing:       { icon: '🔴', tag: '缺失', tagClass: 'missing', itemClass: 'missing' },
       contradictory: { icon: '🟡', tag: '矛盾', tagClass: 'contradictory', itemClass: 'contradictory' },
       incomplete:    { icon: '🟡', tag: '不全', tagClass: 'contradictory', itemClass: 'contradictory' },
       sufficient:    { icon: '🟢', tag: '充分', tagClass: 'sufficient', itemClass: 'sufficient' }
     };
-    const cfg = statusConfig[d.status] || statusConfig.sufficient;
-    const collapsed = d.status === 'sufficient' ? ' collapsed' : '';
+    var cfg = statusConfig[d.status] || statusConfig.sufficient;
+    var collapsed = d.status === 'sufficient' ? ' collapsed' : '';
 
-    return `
-      <div class="gap-item ${cfg.itemClass}">
-        <div class="gap-item-header">
-          <span class="gap-status-icon">${cfg.icon}</span>
-          <span class="gap-dimension-name">${escapeHtml(d.name)}</span>
-          <span class="gap-status-tag ${cfg.tagClass}">${cfg.tag}</span>
-        </div>
-        <div class="gap-detail">${escapeHtml(d.detail || '')}</div>
-        ${d.searchQuery ? `
-        <div class="gap-actions${collapsed}">
-          <button class="btn-search" data-query="${escapeAttr(d.searchQuery)}">🔍 帮我搜</button>
-          <button class="btn-copy-keyword" data-query="${escapeAttr(d.searchQuery)}">📋 复制关键词</button>
-        </div>` : ''}
-      </div>
-    `;
+    return '<div class="gap-item ' + cfg.itemClass + '">'
+      + '<div class="gap-item-header">'
+        + '<span class="gap-status-icon">' + cfg.icon + '</span>'
+        + '<span class="gap-dimension-name">' + escapeHtml(d.name) + '</span>'
+        + '<span class="gap-status-tag ' + cfg.tagClass + '">' + cfg.tag + '</span>'
+      + '</div>'
+      + '<div class="gap-detail">' + escapeHtml(d.detail || '') + '</div>'
+      + (d.searchQuery
+        ? '<div class="gap-actions' + collapsed + '">'
+            + '<button class="btn-search" data-query="' + escapeAttr(d.searchQuery) + '">🔍 帮我搜</button>'
+            + '<button class="btn-copy-keyword" data-query="' + escapeAttr(d.searchQuery) + '">📋 复制关键词</button>'
+          + '</div>'
+        : '')
+      + '</div>';
   }).join('');
 
-  // Show the panel
   gapPanel.classList.remove('hidden');
 }
