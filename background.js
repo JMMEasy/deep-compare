@@ -3,6 +3,9 @@
 
 const DEEPSEEK_API_URL = 'https://api.deepseek.com/v1/chat/completions';
 
+let lastReportTime = 0;
+let trackedTabIds = new Set();
+
 // Listen for messages from popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'getTabs') {
@@ -28,6 +31,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     chrome.storage.local.get(['apiKey']).then(result => {
       sendResponse({ apiKey: result.apiKey || '' });
     });
+    return true;
+  }
+
+  if (request.action === 'searchGoogle') {
+    const url = 'https://www.google.com/search?q=' + encodeURIComponent(request.query);
+    chrome.tabs.create({ url, active: true }).then(tab => {
+      sendResponse({ success: true, tabId: tab.id });
+    }).catch(err => sendResponse({ success: false, error: err.message }));
     return true;
   }
 });
@@ -125,6 +136,11 @@ async function runComparison(tabIds, customQuery) {
 
   // Step 7: Clear loading flag (side panel already open from popup)
   await chrome.storage.local.set({ loading: false });
+
+  // Start tracking new tabs for this report
+  lastReportTime = Date.now();
+  trackedTabIds.clear();
+  await chrome.storage.local.set({ trackedTabs: [] });
 
   return { success: true, reportId: reportData.id };
 }
@@ -228,4 +244,66 @@ async function callDeepSeek(prompt, apiKey) {
 
   const data = await response.json();
   return data.choices[0].message.content;
+}
+
+// Tab tracking — detect new pages opened after a report is generated
+chrome.tabs.onCreated.addListener(async (tab) => {
+  if (!lastReportTime || !tab.url) return;
+  if (!tab.url.startsWith('http://') && !tab.url.startsWith('https://')) return;
+  if (tab.url.includes('google.com/search')) return;
+
+  trackedTabIds.add(tab.id);
+  await updateTrackedTabsList();
+  await notifySidepanel(tab);
+});
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (!lastReportTime || !tab.url) return;
+  if (!tab.url.startsWith('http://') && !tab.url.startsWith('https://')) return;
+  if (changeInfo.status !== 'complete') return;
+  if (tab.url.includes('google.com/search')) return;
+  if (trackedTabIds.has(tabId)) return;
+
+  trackedTabIds.add(tabId);
+  await updateTrackedTabsList();
+  await notifySidepanel(tab);
+});
+
+async function updateTrackedTabsList() {
+  const tabs = [];
+  for (const tabId of trackedTabIds) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab && tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://'))) {
+        tabs.push({ id: tab.id, title: tab.title, url: tab.url });
+      }
+    } catch (e) {
+      trackedTabIds.delete(tabId);
+    }
+  }
+  await chrome.storage.local.set({ trackedTabs: tabs });
+}
+
+async function notifySidepanel(tab) {
+  const { currentReport } = await chrome.storage.local.get(['currentReport']);
+  if (!currentReport) return;
+
+  const reportQuery = currentReport.query || '';
+  const keywords = reportQuery.split(/\s+(?:vs|和|对比|compare|versus)\s+/i)
+    .filter(k => k.length > 0);
+  const tabTitle = (tab.title || '').toLowerCase();
+  const isRelated = keywords.length === 0 || keywords.some(k =>
+    tabTitle.includes(k.toLowerCase().substring(0, 4))
+  );
+
+  if (isRelated) {
+    await chrome.storage.local.set({
+      newSourceAlert: {
+        tabId: tab.id,
+        title: tab.title,
+        url: tab.url,
+        timestamp: Date.now()
+      }
+    });
+  }
 }
