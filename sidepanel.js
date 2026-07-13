@@ -17,6 +17,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const retryBtn = document.getElementById('retryBtn');
   const updateReportBtn = document.getElementById('updateReportBtn');
   const dismissAlertBtn = document.getElementById('dismissAlertBtn');
+  const followUpSection = document.getElementById('followUpSection');
+  const followUpMessages = document.getElementById('followUpMessages');
+  const suggestedQuestions = document.getElementById('suggestedQuestions');
+  const suggestedTags = document.getElementById('suggestedTags');
+  const followUpInput = document.getElementById('followUpInput');
+  const followUpSendBtn = document.getElementById('followUpSendBtn');
+  let followUpPending = false;  // Prevent double-send
 
   let knownTabIds = new Set();
   let pollTimer = null;
@@ -97,6 +104,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     await chrome.storage.local.set({ newSourceAlert: null });
   });
 
+  // Follow-up input handlers
+  followUpSendBtn.addEventListener('click', function() {
+    sendFollowUp(followUpInput.value);
+  });
+
+  followUpInput.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendFollowUp(followUpInput.value);
+    }
+  });
+
+  // Suggested question tags
+  suggestedTags.addEventListener('click', function(e) {
+    var tag = e.target.closest('.suggested-tag');
+    if (tag) sendFollowUp(tag.textContent);
+  });
+
   // Gap panel button handlers (event delegation)
   document.getElementById('gapList').addEventListener('click', async (e) => {
     const searchBtn = e.target.closest('.btn-search');
@@ -112,6 +137,109 @@ document.addEventListener('DOMContentLoaded', async () => {
       showToast('Search keywords copied');
     }
   });
+
+  // --- Follow-up Q&A ---
+
+  function showFollowUp(report) {
+    followUpSection.classList.remove('hidden');
+
+    // Render conversation history
+    var conv = report.conversation || [];
+    followUpMessages.innerHTML = renderConversation(conv);
+    if (conv.length > 0) {
+      followUpMessages.scrollTop = followUpMessages.scrollHeight;
+    }
+
+    // Render suggested questions
+    var questions = report.suggestedQuestions || [];
+    if (questions.length > 0 && conv.length === 0) {
+      suggestedQuestions.classList.remove('hidden');
+      suggestedTags.innerHTML = questions.map(function(q) {
+        return '<span class="suggested-tag">' + escapeHtml(q) + '</span>';
+      }).join('');
+    } else {
+      suggestedQuestions.classList.add('hidden');
+    }
+  }
+
+  function hideFollowUp() {
+    followUpSection.classList.add('hidden');
+    followUpMessages.innerHTML = '';
+    suggestedQuestions.classList.add('hidden');
+    followUpInput.value = '';
+  }
+
+  async function sendFollowUp(question) {
+    if (!question || !question.trim()) return;
+    if (followUpPending) return;
+    followUpPending = true;
+
+    question = question.trim();
+    followUpInput.value = '';
+    followUpSendBtn.disabled = true;
+
+    // Get current report
+    var data = await chrome.storage.local.get(['currentReport']);
+    var report = data.currentReport;
+    if (!report) { followUpPending = false; return; }
+
+    // Append user message
+    var conv = report.conversation || [];
+    conv.push({ role: 'user', content: question, ts: new Date().toISOString() });
+    // Enforce 40-message limit (20 rounds)
+    if (conv.length > 40) conv = conv.slice(-40);
+
+    // Save and render
+    report.conversation = conv;
+    await chrome.storage.local.set({ currentReport: report });
+    suggestedQuestions.classList.add('hidden');
+    followUpMessages.innerHTML = renderConversation(conv);
+
+    // Add loading placeholder
+    var loadingHtml = '<div class="followup-msg msg-ai msg-loading">' +
+      '<div class="msg-avatar">🤖</div>' +
+      '<div class="bubble-ai">...</div></div>';
+    followUpMessages.insertAdjacentHTML('beforeend', loadingHtml);
+    followUpMessages.scrollTop = followUpMessages.scrollHeight;
+
+    try {
+      // Call background
+      var result = await chrome.runtime.sendMessage({
+        action: 'followUp',
+        question: question,
+        conversation: conv.slice(0, -1),  // Don't include the just-added user msg
+        reportText: report.report || ''
+      });
+
+      // Remove loading, append AI response
+      conv.push({ role: 'assistant', content: result.answer || result, ts: new Date().toISOString() });
+      report.conversation = conv;
+      await chrome.storage.local.set({ currentReport: report });
+      followUpMessages.innerHTML = renderConversation(conv);
+    } catch (err) {
+      conv.push({ role: 'assistant', content: '回答失败: ' + (err.message || '未知错误'), ts: new Date().toISOString() });
+      report.conversation = conv;
+      await chrome.storage.local.set({ currentReport: report });
+      followUpMessages.innerHTML = renderConversation(conv);
+    } finally {
+      followUpPending = false;
+      followUpSendBtn.disabled = false;
+      followUpInput.focus();
+      followUpMessages.scrollTop = followUpMessages.scrollHeight;
+    }
+  }
+
+  function renderConversation(messages) {
+    if (!messages || messages.length === 0) return '';
+    return messages.map(function(m) {
+      var isUser = m.role === 'user';
+      return '<div class="followup-msg ' + (isUser ? 'msg-user' : 'msg-ai') + '">' +
+        '<div class="msg-avatar">' + (isUser ? '🙋' : '🤖') + '</div>' +
+        '<div class="msg-bubble ' + (isUser ? 'bubble-user' : 'bubble-ai') + '">' +
+        (isUser ? escapeHtml(m.content) : renderMarkdown(m.content)) +
+        '</div></div>';
+    }).join('');
+  }
 
   // --- State functions ---
 
