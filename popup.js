@@ -107,13 +107,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     tabList.innerHTML = allTabs.map(tab => `
       <div class="tab-item ${selectedTabs.has(tab.id) ? 'selected' : ''}" data-tab-id="${tab.id}">
         <input type="checkbox" class="checkbox" ${selectedTabs.has(tab.id) ? 'checked' : ''}>
-        <img class="favicon" src="${tab.favIconUrl || ''}" alt="" onerror="this.style.display='none'">
+        <img class="favicon" src="${tab.favIconUrl || ''}" alt="">
         <div class="tab-info">
           <div class="tab-title">${escapeHtml(tab.title)}</div>
           <div class="tab-url">${escapeHtml(tab.url)}</div>
         </div>
       </div>
     `).join('');
+
+    // Hide broken favicon images (CSP-safe, no inline handlers)
+    tabList.querySelectorAll('.favicon').forEach(img => {
+      img.addEventListener('error', () => { img.style.display = 'none'; });
+    });
 
     // Add click handlers
     tabList.querySelectorAll('.tab-item').forEach(item => {
