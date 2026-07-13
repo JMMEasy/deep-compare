@@ -41,6 +41,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }).catch(err => sendResponse({ success: false, error: err.message }));
     return true;
   }
+
+  if (request.action === 'updateReport') {
+    updateReport(request.newTabIds)
+      .then(sendResponse)
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
 });
 
 // Get all tabs that can be compared (http/https only)
@@ -143,6 +150,99 @@ async function runComparison(tabIds, customQuery) {
   await chrome.storage.local.set({ trackedTabs: [] });
 
   return { success: true, reportId: reportData.id };
+}
+
+// Update an existing report with new sources
+async function updateReport(newTabIds) {
+  const { currentReport, apiKey } = await chrome.storage.local.get(['currentReport', 'apiKey']);
+  if (!currentReport) throw new Error('没有活跃的报告');
+  if (!apiKey) throw new Error('请先配置 API Key');
+
+  // Set loading
+  await chrome.storage.local.set({ loading: true });
+
+  // Extract content from new tabs
+  const extractionResults = await Promise.all(
+    newTabIds.map(async (tabId) => {
+      try {
+        return await extractFromTab(tabId);
+      } catch (err) {
+        return { success: false, error: `无法读取: ${err.message}`, tabId };
+      }
+    })
+  );
+
+  const validResults = extractionResults.filter(r => r && r.success);
+  if (validResults.length === 0) {
+    await chrome.storage.local.set({ loading: false });
+    throw new Error('无法从新打开的页面中提取内容');
+  }
+
+  // Build update prompt with old report context + new sources
+  const newSourcesText = validResults.map((r, i) => `
+=== 补充来源 ${i + 1} ===
+标题: ${r.data.title}
+URL: ${r.data.url}
+${r.data.keyData?.prices?.length ? `价格信息: ${r.data.keyData.prices.join(', ')}` : ''}
+${r.data.keyData?.specs?.length ? `规格参数: ${r.data.keyData.specs.join('; ')}` : ''}
+主要内容:
+${r.data.content}
+`).join('\n');
+
+  const updatePrompt = `以下是一份已有的对比分析报告，以及新获得的补充信息来源。请基于新信息更新报告。
+
+## 原报告
+${currentReport.report}
+
+## 原缺口分析
+${currentReport.gapJson ? JSON.stringify(currentReport.gapJson) : '无'}
+
+## 新增来源
+${newSourcesText}
+
+请：
+1. 将新来源的信息融入报告各章节（对比总览、维度对比表、优势劣势、矛盾点等）
+2. 重新评估每个维度的信息完整性
+3. 标注哪些缺口在此次更新中得到改善
+4. 在报告末尾附加更新后的 <!--GAP_JSON {...}--> 注释（格式与初次报告相同，JSON 必须在一行）
+
+保持原有报告的结构，在原内容基础上更新和补充。不要删除已有的有效信息。`;
+
+  // Call DeepSeek
+  const updatedReport = await callDeepSeek(updatePrompt, apiKey);
+
+  // Update sources list, marking new ones
+  const updatedSources = [
+    ...(currentReport.sources || []),
+    ...validResults.map(r => ({
+      title: r.data.title,
+      url: r.data.url,
+      isNew: true
+    }))
+  ];
+
+  // Store updated report
+  const updatedReportData = {
+    ...currentReport,
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    report: updatedReport,
+    sources: updatedSources,
+    updatedAt: new Date().toISOString(),
+    updateCount: (currentReport.updateCount || 0) + 1
+  };
+
+  await chrome.storage.local.set({
+    currentReport: updatedReportData,
+    loading: false,
+    newSourceAlert: null,
+    trackedTabs: []
+  });
+
+  // Reset tracking
+  trackedTabIds.clear();
+  lastReportTime = Date.now();
+
+  return { success: true, reportId: updatedReportData.id };
 }
 
 // Build the comparison prompt for DeepSeek
