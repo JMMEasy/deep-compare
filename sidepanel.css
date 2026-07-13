@@ -360,5 +360,246 @@ body {
 
 .toast.show { transform: translateX(-50%) translateY(0); }
 
+/* Gap Panel */
+.gap-panel {
+  margin-top: 24px;
+  padding: 16px;
+  background: #1a2332;
+  border-radius: 12px;
+  border: 1px solid #1e293b;
+}
+
+.gap-header h3 {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f1f5f9;
+  margin-bottom: 12px;
+}
+
+/* Completeness Bar */
+.completeness-bar {
+  width: 100%;
+  height: 6px;
+  background: #1e293b;
+  border-radius: 3px;
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+
+.completeness-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ef4444, #f59e0b, #22c55e);
+  border-radius: 3px;
+  transition: width 0.5s ease;
+}
+
+.completeness-text {
+  font-size: 12px;
+  color: #94a3b8;
+  display: block;
+  margin-bottom: 16px;
+}
+
+/* Gap List */
+.gap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gap-item {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #1e293b;
+  background: #0f172a;
+}
+
+.gap-item.missing {
+  border-left: 3px solid #ef4444;
+}
+
+.gap-item.contradictory {
+  border-left: 3px solid #f59e0b;
+}
+
+.gap-item.sufficient {
+  border-left: 3px solid #22c55e;
+  opacity: 0.7;
+}
+
+.gap-item-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.gap-status-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.gap-dimension-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.gap-status-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.gap-status-tag.missing {
+  background: #451a1a;
+  color: #fca5a5;
+}
+
+.gap-status-tag.contradictory {
+  background: #452c0a;
+  color: #fcd34d;
+}
+
+.gap-status-tag.sufficient {
+  background: #1a3d28;
+  color: #86efac;
+}
+
+.gap-detail {
+  font-size: 12px;
+  color: #94a3b8;
+  margin: 6px 0;
+  line-height: 1.5;
+}
+
+.gap-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gap-actions.collapsed {
+  display: none;
+}
+
+.btn-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #6366f1;
+  background: #1e2746;
+  color: #c7d2f7;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.15s;
+}
+
+.btn-search:hover {
+  background: #273359;
+  border-color: #818cf8;
+}
+
+.btn-copy-keyword {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 12px;
+  transition: all 0.15s;
+}
+
+.btn-copy-keyword:hover {
+  background: #273349;
+  color: #e2e8f0;
+}
+
+/* New Source Alert */
+.new-source-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #1a2744;
+  border: 1px solid #6366f1;
+  border-radius: 10px;
+  margin-bottom: 16px;
+  animation: slideDown 0.3s ease;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.alert-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.alert-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.alert-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.alert-source-title {
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.btn-update {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: none;
+  background: #22c55e;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s;
+}
+
+.btn-update:hover { opacity: 0.85; }
+
+.btn-dismiss {
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-dismiss:hover { background: #273349; color: #e2e8f0; }
+
+/* Loading overlay for update */
+.btn-update.loading {
+  background: #334155;
+  pointer-events: none;
+  opacity: 0.6;
+}
+
 /* Utility */
 .hidden { display: none !important; }
