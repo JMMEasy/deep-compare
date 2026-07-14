@@ -1,5 +1,51 @@
 # Chrome Web Store 上架清单
 
+## 法律风险总评
+
+| 风险 | 等级 | 状态 |
+|------|:--:|------|
+| 网页内容提取 | 低 | 用户主动触发 + 个人使用 = 同 Evernote/Pocket/Readwise |
+| AI 生成内容准确性 | 低 | 隐私政策中已加入 AI 免责声明 |
+| `<all_urls>` 权限 | 中 | 需在 CWS 提交时写权限说明（见下方） |
+| 用户数据隐私 | 无 | 全本地存储，无服务器 |
+| 商标 | 无 | 无冲突 |
+| Google 搜索链接 | 无 | 仅导航，不抓取 |
+| 远程代码 | 无 | 零依赖，无 eval |
+
+**结论: 可以上架。**
+
+---
+
+## CWS 权限说明 (提交时必须填写)
+
+在 CWS 提交表单的 "Permission justification" 中填入：
+
+> **Host permissions (<all_urls>):** Required to extract page content from user-selected tabs for comparison. The extension only reads content when the user explicitly clicks "Compare" — it never reads pages automatically. Content is processed locally and sent directly to the user's own DeepSeek API key. No data is collected or uploaded by the developer.
+>
+> **Tabs:** Required to list open tabs so the user can select which pages to compare. Also used to detect new tabs for the iterative research feature.
+>
+> **Scripting:** Required to inject the content extraction script into user-selected tabs. Only triggered by user action (clicking "Compare" or "Update Report").
+>
+> **Storage:** Required to save the user's API key, comparison reports, and settings locally on their device.
+>
+> **Side Panel:** Required to display comparison reports in the browser side panel.
+
+---
+
+## CWS 数据披露 (提交时必须填写)
+
+在 "Data disclosure" 部分：
+
+| 问题 | 回答 |
+|------|------|
+| 收集个人信息？ | ❌ No |
+| 收集网页内容？ | ⚠️ Yes — only user-selected tabs, processed locally, sent to user's own API key |
+| 数据传输到外部？ | ⚠️ Yes — page content sent to DeepSeek API using user's own key |
+| 使用加密？ | ✅ Yes — HTTPS |
+| 用户可删除数据？ | ✅ Yes — all data in chrome.storage.local, cleared via browser settings |
+
+---
+
 ## 隐私政策 URL
 
 将 `privacy.html` 托管到一个公开 URL。最简单的方法：
