@@ -107,7 +107,7 @@ async function runComparison(tabIds, customQuery) {
       try {
         return await extractFromTab(tabId);
       } catch (err) {
-        return { success: false, error: `无法读取标签页: ${err.message}`, tabId };
+        return { success: false, error: '无法读取标签页内容', tabId };
       }
     })
   );
@@ -182,7 +182,7 @@ async function updateReport(newTabIds) {
       try {
         return await extractFromTab(tabId);
       } catch (err) {
-        return { success: false, error: `无法读取: ${err.message}`, tabId };
+        return { success: false, error: '无法读取新页面内容', tabId };
       }
     })
   );
