@@ -1,0 +1,32 @@
+name: Package Extension
+
+on:
+  push:
+    branches: [master, main]
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create zip
+        run: |
+          zip -r deep-compare.zip . \
+            -x ".git/*" \
+            -x ".github/*" \
+            -x ".superpowers/*" \
+            -x "docs/*" \
+            -x ".gitignore"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-compare
+          path: deep-compare.zip
+
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: deep-compare.zip
